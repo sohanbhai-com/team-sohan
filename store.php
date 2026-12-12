@@ -9,12 +9,27 @@ define('DATA_DIR', __DIR__ . '/data');
 define('DB_GUARD', "<?php http_response_code(403); exit; ?>\n");
 
 function db_init() {
-    if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0755, true);
+    if (!is_dir(DATA_DIR)) {
+        if (!@mkdir(DATA_DIR, 0775, true) && !is_dir(DATA_DIR)) {
+            throw new RuntimeException('data/ ফোল্ডার তৈরি করা যাচ্ছে না। Render Persistent Disk-এর mount ও permission পরীক্ষা করুন।');
+        }
+    }
+
+    // Render Persistent Disk-এ PHP/Apache account-এর লেখার অনুমতি নিশ্চিত করুন।
+    if (!is_writable(DATA_DIR)) {
+        @chmod(DATA_DIR, 0775);
+    }
+    if (!is_writable(DATA_DIR)) {
+        throw new RuntimeException('data/ ফোল্ডারে PHP লিখতে পারছে না। Render Disk mountPath /var/data এবং www-data permission পরীক্ষা করুন।');
+    }
+
     $ht = DATA_DIR . '/.htaccess';
     if (!file_exists($ht)) {
         @file_put_contents($ht, "Require all denied\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n");
     }
-    if (!file_exists(DATA_DIR . '/index.html')) @file_put_contents(DATA_DIR . '/index.html', '');
+    if (!file_exists(DATA_DIR . '/index.html')) {
+        @file_put_contents(DATA_DIR . '/index.html', '');
+    }
 }
 
 function db_path($t) { return DATA_DIR . '/' . preg_replace('/[^a-z_]/', '', $t) . '.php'; }
@@ -48,7 +63,10 @@ function db_mutate($t, callable $fn) {
         if (file_put_contents($tmp, DB_GUARD . json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) === false) {
             throw new RuntimeException("Cannot write table $t (data/ ফোল্ডারের পারমিশন চেক করুন)");
         }
-        rename($tmp, $p);
+        if (!@rename($tmp, $p)) {
+            @unlink($tmp);
+            throw new RuntimeException("Cannot replace table $t in data/ (check Render Persistent Disk permissions)");
+        }
         return $ret;
     } finally {
         flock($lock, LOCK_UN);
