@@ -290,19 +290,32 @@ function gw_manual_reject($trx_id) {
 }
 
 // অ্যাডমিন চ্যাট আইডি সেট থাকলে নতুন ম্যানুয়াল অর্ডারের নোটিফিকেশন (অ্যাপ্রুভ/রিজেক্ট বাটনসহ)
+// সব অ্যাডমিনের চ্যাট আইডি: Settings-এর admin_chat_id + Users পেজ থেকে অ্যাডমিন করা ইউজার
+function gw_admin_ids() {
+    $ids = [];
+    $a = trim(setting_get('admin_chat_id'));
+    if ($a !== '') $ids[] = $a;
+    foreach (db_where('users', function ($u) { return !empty($u['is_admin']); }) as $u) $ids[] = (string)$u['telegram_id'];
+    return array_values(array_unique($ids));
+}
+function gw_is_admin($chat_id) { return in_array((string)$chat_id, gw_admin_ids(), true); }
+
+// অ্যাডমিনদের নতুন ম্যানুয়াল অর্ডারের নোটিফিকেশন (অ্যাপ্রুভ/রিজেক্ট বাটনসহ)
 function gw_notify_admin_manual($order) {
-    $aid = trim(setting_get('admin_chat_id'));
-    if ($aid === '') return;
+    $ids = gw_admin_ids();
+    if (!$ids) return;
     $p = db_find('products', 'id', $order['product_id']);
     $u = db_find('users', 'telegram_id', $order['user_id']);
     $who = htmlspecialchars(($u['first_name'] ?? '') . (!empty($u['username']) ? ' @' . $u['username'] : ''));
     $txt = "🔔 <b>নতুন সেন্ড মানি অর্ডার</b>\n\n👤 $who (<code>{$order['user_id']}</code>)\n🛍 " . htmlspecialchars($p['name'] ?? '') .
            "\n💰 ৳{$order['amount']} — " . htmlspecialchars($order['pay_via'] ?? '') .
            "\n📱 প্রেরকের নাম্বার: <code>" . htmlspecialchars($order['sender_number']) . "</code>\n🔢 TrxID: <code>" . htmlspecialchars($order['sender_trx']) . "</code>";
-    gw_tg('sendMessage', ['chat_id' => $aid, 'text' => $txt, 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => [[
-        ['text' => '✅ অ্যাপ্রুভ', 'callback_data' => 'aok_' . $order['trx_id']],
-        ['text' => '❌ রিজেক্ট', 'callback_data' => 'ano_' . $order['trx_id']]
-    ]]]]);
+    foreach ($ids as $aid) {
+        gw_tg('sendMessage', ['chat_id' => $aid, 'text' => $txt, 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => [[
+            ['text' => '✅ অ্যাপ্রুভ', 'callback_data' => 'aok_' . $order['trx_id']],
+            ['text' => '❌ রিজেক্ট', 'callback_data' => 'ano_' . $order['trx_id']]
+        ]]]]);
+    }
 }
 
 // অ্যাডমিন প্যানেলের "Test Gateway" — আসল ইনভয়েস তৈরির চেষ্টা করে কারণ দেখায় (টাকা কাটে না)

@@ -149,6 +149,60 @@ if (isset($_POST['action'])) {
         if ($_POST['action'] == 'reject_order') {
             echo gw_manual_reject($_POST['trx_id']) ? "OK" : "অর্ডারটি আগেই প্রসেস হয়েছে বা পাওয়া যায়নি"; exit;
         }
+        if ($_POST['action'] == 'edit_order') {
+            $tid = $_POST['trx_id'] ?? '';
+            $old = db_find('orders', 'trx_id', $tid);
+            if (!$old) { echo "অর্ডার পাওয়া যায়নি"; exit; }
+            $ch = [
+                'user_id' => trim($_POST['user_id'] ?? $old['user_id']),
+                'product_id' => (int)($_POST['product_id'] ?? $old['product_id']),
+                'amount' => trim($_POST['amount'] ?? $old['amount']),
+                'method' => trim($_POST['method'] ?? $old['method']),
+                'pay_via' => trim($_POST['pay_via'] ?? ''),
+                'sender_number' => trim($_POST['sender_number'] ?? ''),
+                'sender_trx' => trim($_POST['sender_trx'] ?? ''),
+                'status' => trim($_POST['status'] ?? $old['status']),
+                'created_at' => trim($_POST['created_at'] ?? $old['created_at']),
+                'note' => trim($_POST['note'] ?? ''),
+            ];
+            if ($ch['status'] === 'completed' && empty($old['paid_at'])) $ch['paid_at'] = date('Y-m-d H:i:s');
+            db_update('orders', function($r) use ($tid) { return ($r['trx_id'] ?? '') === $tid; }, $ch);
+            if (!empty($_POST['send_file']) && $ch['status'] === 'completed') gw_deliver(db_find('orders', 'trx_id', $tid));
+            echo "OK"; exit;
+        }
+        if ($_POST['action'] == 'set_order_status') {
+            $tid = $_POST['trx_id'] ?? ''; $st = $_POST['status'] ?? '';
+            if (!in_array($st, ['pending','processing','completed','rejected','cancelled','refunded'], true)) { echo "Invalid status"; exit; }
+            $o = db_find('orders', 'trx_id', $tid);
+            if (!$o) { echo "অর্ডার পাওয়া যায়নি"; exit; }
+            $ch = ['status' => $st];
+            if ($st === 'completed' && empty($o['paid_at'])) $ch['paid_at'] = date('Y-m-d H:i:s');
+            db_update('orders', function($r) use ($tid) { return ($r['trx_id'] ?? '') === $tid; }, $ch);
+            echo "OK"; exit;
+        }
+        if ($_POST['action'] == 'del_order') {
+            $tid = $_POST['trx_id'] ?? '';
+            db_delete('orders', function($r) use ($tid) { return ($r['trx_id'] ?? '') === $tid; });
+            echo "OK"; exit;
+        }
+        if ($_POST['action'] == 'user_balance') {
+            $uid = $_POST['id'] ?? ''; $amt = (int)($_POST['amount'] ?? 0); $mode = $_POST['mode'] ?? 'set';
+            if (!db_find('users', 'id', $uid)) { echo "ইউজার পাওয়া যায়নি"; exit; }
+            db_update('users', function($r) use ($uid) { return (string)$r['id'] === (string)$uid; }, function($r) use ($amt, $mode) {
+                $c = (int)($r['coins'] ?? 0);
+                if ($mode === 'add') $c += $amt; elseif ($mode === 'sub') $c -= $amt; else $c = $amt;
+                return ['coins' => max(0, $c)];
+            });
+            echo "OK"; exit;
+        }
+        if ($_POST['action'] == 'user_toggle_admin') {
+            $uid = $_POST['id'] ?? ''; $u = db_find('users', 'id', $uid);
+            if (!$u) { echo "ইউজার পাওয়া যায়নি"; exit; }
+            $new = empty($u['is_admin']) ? 1 : 0;
+            db_update('users', function($r) use ($uid) { return (string)$r['id'] === (string)$uid; }, ['is_admin' => $new]);
+            gw_tg('sendMessage', ['chat_id' => $u['telegram_id'], 'text' => $new ? "👑 আপনাকে অ্যাডমিন করা হয়েছে। এখন থেকে নতুন সেন্ড মানি অর্ডারের নোটিফিকেশন ও অ্যাপ্রুভ/রিজেক্ট বাটন পাবেন।" : "ℹ️ আপনার অ্যাডমিন অ্যাক্সেস সরিয়ে নেওয়া হয়েছে।"]);
+            echo "OK"; exit;
+        }
         if ($_POST['action'] == 'test_gateway') {
             $rows = gw_diagnose();
             $html = '';
@@ -236,6 +290,7 @@ $page = $_GET['p'] ?? 'dash';
             <li class="nav-item"><a href="?p=cats" class="nav-link <?= $page=='cats'?'active':'' ?>"><i class="bi bi-tags me-2"></i> Categories</a></li>
             <li class="nav-item"><a href="?p=prods" class="nav-link <?= $page=='prods'?'active':'' ?>"><i class="bi bi-box-seam me-2"></i> Products</a></li>
             <li class="nav-item"><a href="?p=users" class="nav-link <?= $page=='users'?'active':'' ?>"><i class="bi bi-receipt me-2"></i> Orders</a></li>
+            <li class="nav-item"><a href="?p=members" class="nav-link <?= $page=='members'?'active':'' ?>"><i class="bi bi-people me-2"></i> Users</a></li>
             <li class="nav-item"><a href="?p=pm" class="nav-link <?= $page=='pm'?'active':'' ?>"><i class="bi bi-phone me-2"></i> Payment Methods</a></li>
             <li class="nav-item"><a href="?p=settings" class="nav-link <?= $page=='settings'?'active':'' ?>"><i class="bi bi-gear me-2"></i> Settings</a></li>
         </ul>
@@ -249,7 +304,7 @@ $page = $_GET['p'] ?? 'dash';
             <button class="btn btn-light d-md-none border-0" onclick="toggleSidebar()"><i class="bi bi-list fs-4"></i></button>
             <div class="d-none d-md-block fw-bold text-muted">
                 <?php 
-                $titles = ['dash'=>'Dashboard Overview', 'cats'=>'Category Management', 'prods'=>'Product Management', 'users'=>'Transaction History', 'pm'=>'Send Money Methods', 'settings'=>'System Configuration'];
+                $titles = ['dash'=>'Dashboard Overview', 'cats'=>'Category Management', 'prods'=>'Product Management', 'users'=>'Orders Management', 'members'=>'Users Management', 'pm'=>'Send Money Methods', 'settings'=>'System Configuration'];
                 echo $titles[$page] ?? 'Dashboard'; 
                 ?>
             </div>
@@ -465,23 +520,50 @@ $page = $_GET['p'] ?? 'dash';
         </div>
 
         <?php elseif($page == 'users'): ?>
+        <?php
+            $q = trim($_GET['q'] ?? ''); $f_uid = trim($_GET['uid'] ?? ''); $f_st = trim($_GET['st'] ?? '');
+            $users_by_tg = []; foreach (db_all('users') as $u) $users_by_tg[(string)$u['telegram_id']] = $u;
+            $prod_names = []; foreach (db_all('products') as $pp) $prod_names[$pp['id']] = $pp['name'];
+            $ords = array_reverse(db_all('orders'));
+            $ords = array_values(array_filter($ords, function($o) use ($q, $f_uid, $f_st, $users_by_tg, $prod_names) {
+                if ($f_uid !== '' && (string)$o['user_id'] !== $f_uid) return false;
+                if ($f_st !== '' && ($o['status'] ?? '') !== $f_st) return false;
+                if ($q !== '') {
+                    $u = $users_by_tg[(string)$o['user_id']] ?? [];
+                    $hay = strtolower(implode(' ', [$o['trx_id'] ?? '', $o['id'] ?? '', $o['user_id'] ?? '', $o['sender_trx'] ?? '', $o['sender_number'] ?? '', $u['first_name'] ?? '', $u['username'] ?? '', $prod_names[$o['product_id']] ?? '']));
+                    if (strpos($hay, strtolower($q)) === false) return false;
+                }
+                return true;
+            }));
+            $status_opts = ['pending'=>'Pending','processing'=>'Processing','completed'=>'Completed','rejected'=>'Rejected','cancelled'=>'Cancelled','refunded'=>'Refunded'];
+        ?>
+        <form class="row g-2 mb-3" method="get">
+            <input type="hidden" name="p" value="users">
+            <?php if($f_uid !== ''): ?><input type="hidden" name="uid" value="<?= htmlspecialchars($f_uid) ?>"><?php endif; ?>
+            <div class="col-12 col-md-6"><input type="text" name="q" class="form-control" placeholder="সার্চ: ইউজার / প্রোডাক্ট / TrxID / অর্ডার নং" value="<?= htmlspecialchars($q) ?>"></div>
+            <div class="col-8 col-md-3"><select name="st" class="form-select"><option value="">সব স্ট্যাটাস</option><?php foreach($status_opts as $k=>$v): ?><option value="<?= $k ?>" <?= $f_st===$k?'selected':'' ?>><?= $v ?></option><?php endforeach; ?></select></div>
+            <div class="col-4 col-md-3"><button class="btn btn-primary w-100"><i class="bi bi-search"></i> Filter</button></div>
+        </form>
+        <?php if($f_uid !== ''): $fu = $users_by_tg[$f_uid] ?? null; ?>
+        <div class="alert alert-info d-flex justify-content-between align-items-center py-2">
+            <span><i class="bi bi-person me-1"></i> <b><?= htmlspecialchars(($fu['first_name'] ?? 'User') . ' (' . $f_uid . ')') ?></b> এর অর্ডার</span>
+            <a href="?p=users" class="btn btn-sm btn-outline-dark">সব অর্ডার</a>
+        </div>
+        <?php endif; ?>
+        <div class="small text-muted mb-2">মোট: <?= count($ords) ?> টি অর্ডার</div>
         <div class="table-responsive border">
             <table class="table align-middle text-nowrap">
-                <thead><tr><th>Transaction ID</th><th>User</th><th>Product</th><th>Amount</th><th>Method</th><th>Sender / TrxID</th><th>Status</th><th>Action</th></tr></thead>
+                <thead><tr><th>#</th><th>Transaction ID</th><th>User</th><th>Product</th><th>Amount</th><th>Method</th><th>Sender / TrxID</th><th>Date</th><th>Status</th><th>Action</th></tr></thead>
                 <tbody>
-                <?php 
-                $ords = array_slice(array_reverse(db_all('orders')), 0, 100);
-                $users_by_tg = [];
-                foreach (db_all('users') as $u) $users_by_tg[(string)$u['telegram_id']] = $u;
-                $prod_names = [];
-                foreach (db_all('products') as $pp) $prod_names[$pp['id']] = $pp['name'];
-                foreach($ords as $o): 
+                <?php foreach($ords as $o):
                     $u = $users_by_tg[(string)$o['user_id']] ?? null;
                     $display_name = ($u['first_name'] ?? '') ?: 'User';
                     $avatar = "https://ui-avatars.com/api/?name=" . urlencode($display_name) . "&background=random&color=fff&rounded=true";
                     $is_manual = ($o['method'] ?? '') === 'manual';
+                    $st = $o['status'] ?? 'pending';
                 ?>
                 <tr>
+                    <td class="small text-muted"><?= htmlspecialchars($o['id'] ?? '') ?></td>
                     <td class="text-muted font-monospace small"><?= htmlspecialchars($o['trx_id']) ?></td>
                     <td>
                         <div class="d-flex align-items-center">
@@ -493,29 +575,119 @@ $page = $_GET['p'] ?? 'dash';
                         </div>
                     </td>
                     <td class="small"><?= htmlspecialchars($prod_names[$o['product_id']] ?? '—') ?></td>
-                    <td class="fw-bold text-dark">৳<?= htmlspecialchars($o['amount']) ?></td>
+                    <td class="fw-bold text-dark"><?= ($o['method'] ?? '') === 'coins' ? htmlspecialchars($o['amount']) . ' 🪙' : '৳' . htmlspecialchars($o['amount']) ?></td>
                     <td><span class="badge bg-light text-dark border"><?= $is_manual ? 'SEND MONEY' . (!empty($o['pay_via']) ? ' · ' . htmlspecialchars(strtoupper($o['pay_via'])) : '') : htmlspecialchars(strtoupper($o['method'])) ?></span></td>
                     <td class="small font-monospace"><?= $is_manual ? htmlspecialchars($o['sender_number'] ?? '') . '<br>' . htmlspecialchars($o['sender_trx'] ?? '') : '—' ?></td>
+                    <td class="small text-muted"><?= htmlspecialchars($o['created_at'] ?? '') ?></td>
                     <td>
-                        <?php if($o['status'] == 'completed'): ?>
-                            <span class="badge bg-success bg-opacity-10 text-success border border-success"><i class="bi bi-check-circle me-1"></i>COMPLETED</span>
-                        <?php elseif($o['status'] == 'rejected'): ?>
-                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger"><i class="bi bi-x-circle me-1"></i>REJECTED</span>
-                        <?php else: ?>
-                            <span class="badge bg-warning bg-opacity-10 text-warning border border-warning"><i class="bi bi-clock-history me-1"></i>PENDING</span>
-                        <?php endif; ?>
+                        <select class="form-select form-select-sm fw-bold" style="min-width:130px" onchange="setOrderStatus('<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>', this.value)">
+                            <?php foreach($status_opts as $k=>$v): ?><option value="<?= $k ?>" <?= $st===$k?'selected':'' ?>><?= $v ?></option><?php endforeach; ?>
+                        </select>
                     </td>
                     <td>
-                        <?php if($is_manual && $o['status'] == 'pending'): ?>
-                            <button class="btn btn-sm btn-success fw-bold" onclick="orderAct('approve_order', '<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>')"><i class="bi bi-check-lg"></i> Approve</button>
-                            <button class="btn btn-sm btn-outline-danger fw-bold" onclick="orderAct('reject_order', '<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>')"><i class="bi bi-x-lg"></i> Reject</button>
+                        <?php if($is_manual && $st == 'pending'): ?>
+                            <button class="btn btn-sm btn-success fw-bold" title="Approve + ফাইল পাঠান" onclick="orderAct('approve_order', '<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>')"><i class="bi bi-check-lg"></i></button>
+                            <button class="btn btn-sm btn-outline-danger fw-bold" title="Reject" onclick="orderAct('reject_order', '<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>')"><i class="bi bi-x-lg"></i></button>
                         <?php endif; ?>
+                        <button class="btn btn-sm btn-outline-primary" title="Edit" data-o="<?= htmlspecialchars(json_encode($o, JSON_UNESCAPED_UNICODE), ENT_QUOTES) ?>" onclick="editOrder(this)"><i class="bi bi-pencil-square"></i></button>
+                        <button class="btn btn-sm btn-outline-danger" title="Delete" onclick="delOrder('<?= htmlspecialchars($o['trx_id'], ENT_QUOTES) ?>')"><i class="bi bi-trash"></i></button>
                     </td>
                 </tr>
                 <?php endforeach; ?>
+                <?php if(!$ords): ?><tr><td colspan="10" class="text-center text-muted py-4">কোনো অর্ডার পাওয়া যায়নি</td></tr><?php endif; ?>
                 </tbody>
             </table>
         </div>
+
+        <div class="modal fade" id="orderModal" tabindex="-1"><div class="modal-dialog modal-dialog-scrollable"><div class="modal-content">
+            <form id="orderEditForm" onsubmit="submitForm(event, 'edit_order', 'orderEditForm')">
+            <div class="modal-header"><h6 class="modal-title fw-bold">Edit Order</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" name="trx_id" id="eo_trx">
+                <div class="mb-2"><label class="small fw-bold text-muted">Transaction ID</label><input class="form-control" id="eo_trx_show" disabled></div>
+                <div class="row g-2">
+                    <div class="col-6"><label class="small fw-bold text-muted">User Telegram ID</label><input name="user_id" id="eo_user" class="form-control"></div>
+                    <div class="col-6"><label class="small fw-bold text-muted">Amount</label><input name="amount" id="eo_amount" class="form-control"></div>
+                    <div class="col-12"><label class="small fw-bold text-muted">Product</label>
+                        <select name="product_id" id="eo_product" class="form-select"><?php foreach($prod_names as $pid=>$pn): ?><option value="<?= (int)$pid ?>"><?= htmlspecialchars($pn) ?></option><?php endforeach; ?></select></div>
+                    <div class="col-6"><label class="small fw-bold text-muted">Method</label>
+                        <select name="method" id="eo_method" class="form-select"><option value="nagorikpay">nagorikpay (অটো)</option><option value="manual">manual (সেন্ড মানি)</option><option value="coins">coins</option></select></div>
+                    <div class="col-6"><label class="small fw-bold text-muted">Status</label>
+                        <select name="status" id="eo_status" class="form-select"><?php foreach($status_opts as $k=>$v): ?><option value="<?= $k ?>"><?= $v ?></option><?php endforeach; ?></select></div>
+                    <div class="col-12"><label class="small fw-bold text-muted">Pay Via (bKash/Nagad)</label><input name="pay_via" id="eo_payvia" class="form-control"></div>
+                    <div class="col-6"><label class="small fw-bold text-muted">Sender Number</label><input name="sender_number" id="eo_snum" class="form-control"></div>
+                    <div class="col-6"><label class="small fw-bold text-muted">Sender TrxID</label><input name="sender_trx" id="eo_strx" class="form-control"></div>
+                    <div class="col-12"><label class="small fw-bold text-muted">Date (Y-m-d H:i:s)</label><input name="created_at" id="eo_date" class="form-control"></div>
+                    <div class="col-12"><label class="small fw-bold text-muted">Note (ইউজার দেখবে)</label><input name="note" id="eo_note" class="form-control"></div>
+                    <div class="col-12 form-check ms-2"><input type="checkbox" class="form-check-input" name="send_file" value="1" id="eo_send"><label class="form-check-label small" for="eo_send">Completed হলে ইউজারকে ফাইল পাঠান</label></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-primary fw-bold">Save Order</button></div>
+            </form>
+        </div></div></div>
+
+        <?php elseif($page == 'members'): ?>
+        <?php
+            $q = trim($_GET['q'] ?? '');
+            $all_users = array_reverse(db_all('users'));
+            $ord_count = [];
+            foreach (db_all('orders') as $o) { $k = (string)$o['user_id']; $ord_count[$k] = ($ord_count[$k] ?? 0) + 1; }
+            if ($q !== '') {
+                $all_users = array_values(array_filter($all_users, function($u) use ($q) {
+                    return strpos(strtolower(($u['first_name'] ?? '') . ' ' . ($u['username'] ?? '') . ' ' . ($u['telegram_id'] ?? '') . ' #' . ($u['id'] ?? '')), strtolower($q)) !== false;
+                }));
+            }
+            $shown = array_slice($all_users, 0, 300);
+        ?>
+        <form class="row g-2 mb-3" method="get">
+            <input type="hidden" name="p" value="members">
+            <div class="col-9 col-md-6"><input type="text" name="q" class="form-control" placeholder="সার্চ: নাম / @username / Telegram ID" value="<?= htmlspecialchars($q) ?>"></div>
+            <div class="col-3 col-md-2"><button class="btn btn-primary w-100"><i class="bi bi-search"></i></button></div>
+        </form>
+        <div class="small text-muted mb-2">মোট: <?= count($all_users) ?> জন ইউজার<?= count($all_users) > 300 ? ' (প্রথম ৩০০ জন দেখানো হচ্ছে)' : '' ?></div>
+        <div class="table-responsive border">
+            <table class="table align-middle text-nowrap">
+                <thead><tr><th>User</th><th>Telegram ID</th><th>Balance</th><th>Orders</th><th>Joined</th><th>Role</th><th>Action</th></tr></thead>
+                <tbody>
+                <?php foreach($shown as $u):
+                    $dn = ($u['first_name'] ?? '') ?: 'User';
+                    $av = "https://ui-avatars.com/api/?name=" . urlencode($dn) . "&background=random&color=fff&rounded=true";
+                    $oc = $ord_count[(string)$u['telegram_id']] ?? 0;
+                    $isad = !empty($u['is_admin']);
+                ?>
+                <tr>
+                    <td><div class="d-flex align-items-center"><img src="<?= $av ?>" width="32" height="32" class="me-2 rounded-circle border">
+                        <div><div class="fw-bold"><?= htmlspecialchars($dn) ?></div><div class="small text-muted"><?= !empty($u['username']) ? '@' . htmlspecialchars($u['username']) : '—' ?></div></div></div></td>
+                    <td class="font-monospace small"><?= htmlspecialchars($u['telegram_id']) ?></td>
+                    <td class="fw-bold text-warning-emphasis">🪙 <?= (int)($u['coins'] ?? 0) ?></td>
+                    <td><a href="?p=users&uid=<?= urlencode($u['telegram_id']) ?>" class="badge bg-primary text-decoration-none"><?= $oc ?> টি</a></td>
+                    <td class="small text-muted"><?= htmlspecialchars($u['created_at'] ?? '') ?></td>
+                    <td><?= $isad ? '<span class="badge bg-danger">ADMIN</span>' : '<span class="badge bg-light text-dark border">USER</span>' ?></td>
+                    <td>
+                        <button class="btn btn-sm btn-outline-success" title="Edit Balance" onclick="editBal(<?= (int)$u['id'] ?>, '<?= htmlspecialchars(addslashes($dn), ENT_QUOTES) ?>', <?= (int)($u['coins'] ?? 0) ?>)"><i class="bi bi-wallet2"></i> Balance</button>
+                        <a class="btn btn-sm btn-outline-primary" href="?p=users&uid=<?= urlencode($u['telegram_id']) ?>"><i class="bi bi-receipt"></i> Orders</a>
+                        <button class="btn btn-sm <?= $isad ? 'btn-danger' : 'btn-outline-dark' ?>" onclick="toggleAdmin(<?= (int)$u['id'] ?>, <?= $isad ? 'true' : 'false' ?>)"><i class="bi bi-shield-lock"></i> <?= $isad ? 'Remove Admin' : 'Make Admin' ?></button>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
+                <?php if(!$shown): ?><tr><td colspan="7" class="text-center text-muted py-4">কোনো ইউজার পাওয়া যায়নি</td></tr><?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+        <div class="modal fade" id="balModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content">
+            <form id="balForm" onsubmit="submitForm(event, 'user_balance', 'balForm')">
+            <div class="modal-header"><h6 class="modal-title fw-bold" id="balTitle">Edit Balance</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <input type="hidden" name="id" id="bal_id">
+                <div class="mb-2 small text-muted">বর্তমান ব্যালেন্স: <b id="bal_cur"></b> Coins</div>
+                <label class="small fw-bold text-muted">কী করবেন?</label>
+                <select name="mode" class="form-select mb-2"><option value="set">ব্যালেন্স সেট করুন (নতুন মান)</option><option value="add">যোগ করুন (+)</option><option value="sub">বিয়োগ করুন (−)</option></select>
+                <label class="small fw-bold text-muted">Coins</label>
+                <input type="number" min="0" name="amount" class="form-control" required>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-success fw-bold">Update</button></div>
+            </form>
+        </div></div></div>
 
         <?php elseif($page == 'pm'): ?>
         <div class="row g-4">
@@ -624,8 +796,14 @@ $page = $_GET['p'] ?? 'dash';
                                 </select>
                             </div>
                             <div class="col-12 col-md-8">
-                                <label class="form-label text-muted small fw-bold">OpenRouter API Key</label>
-                                <input type="password" name="settings[openrouter_key]" class="form-control bg-light border" value="<?= htmlspecialchars(get_set('openrouter_key')) ?>">
+                                <label class="form-label text-muted small fw-bold">Google AI Studio (Gemini) API Key</label>
+                                <input type="password" name="settings[gemini_key]" class="form-control bg-light border" placeholder="AIza..." value="<?= htmlspecialchars(get_set('gemini_key')) ?>">
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label text-muted small fw-bold">Gemini Model</label>
+                                <?php $cm = get_set('ai_model'); if ($cm === '' || strpos($cm, '/') !== false) $cm = 'gemini-2.5-flash'; ?>
+                                <input type="text" name="settings[ai_model]" class="form-control bg-light border" placeholder="gemini-2.5-flash" value="<?= htmlspecialchars($cm) ?>">
+                                <div class="form-text">API Key পাবেন aistudio.google.com/apikey থেকে। মডেলের নাম AI Studio-তে যেমন আছে তেমন দিন (যেমন gemini-2.5-flash)।</div>
                             </div>
                         </div>
                         <div class="mt-3">
@@ -646,6 +824,35 @@ $page = $_GET['p'] ?? 'dash';
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script>
+function setOrderStatus(trx, st) {
+    let fd = new FormData(); fd.append('action', 'set_order_status'); fd.append('trx_id', trx); fd.append('status', st);
+    fetch('admin.php', {method:'POST', body:fd}).then(r=>r.text()).then(r=>{ if(r.trim()==='OK') location.reload(); else alert(r); });
+}
+function delOrder(trx) {
+    if (!confirm('অর্ডারটি স্থায়ীভাবে মুছে ফেলবেন?')) return;
+    let fd = new FormData(); fd.append('action', 'del_order'); fd.append('trx_id', trx);
+    fetch('admin.php', {method:'POST', body:fd}).then(r=>r.text()).then(r=>{ if(r.trim()==='OK') location.reload(); else alert(r); });
+}
+function editOrder(btn) {
+    let o = JSON.parse(btn.getAttribute('data-o'));
+    const v = (id, val) => { document.getElementById(id).value = (val === undefined || val === null) ? '' : val; };
+    v('eo_trx', o.trx_id); v('eo_trx_show', o.trx_id); v('eo_user', o.user_id); v('eo_amount', o.amount);
+    v('eo_product', o.product_id); v('eo_method', o.method); v('eo_status', o.status || 'pending');
+    v('eo_payvia', o.pay_via); v('eo_snum', o.sender_number); v('eo_strx', o.sender_trx); v('eo_date', o.created_at); v('eo_note', o.note);
+    document.getElementById('eo_send').checked = false;
+    new bootstrap.Modal(document.getElementById('orderModal')).show();
+}
+function editBal(id, name, cur) {
+    document.getElementById('bal_id').value = id;
+    document.getElementById('balTitle').innerText = 'Balance: ' + name;
+    document.getElementById('bal_cur').innerText = cur;
+    new bootstrap.Modal(document.getElementById('balModal')).show();
+}
+function toggleAdmin(id, isAdmin) {
+    if (!confirm(isAdmin ? 'অ্যাডমিন অ্যাক্সেস সরাবেন?' : 'এই ইউজারকে অ্যাডমিন বানাবেন?')) return;
+    let fd = new FormData(); fd.append('action', 'user_toggle_admin'); fd.append('id', id);
+    fetch('admin.php', {method:'POST', body:fd}).then(r=>r.text()).then(r=>{ if(r.trim()==='OK') location.reload(); else alert(r); });
+}
 function orderAct(action, trx) {
     if (!confirm(action === 'approve_order' ? 'অর্ডার অ্যাপ্রুভ করলে ইউজারকে ফাইল চলে যাবে। নিশ্চিত?' : 'অর্ডারটি রিজেক্ট করবেন?')) return;
     let fd = new FormData(); fd.append('action', action); fd.append('trx_id', trx);

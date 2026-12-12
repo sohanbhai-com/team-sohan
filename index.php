@@ -201,25 +201,43 @@ if ($text == '💰 আমার ওয়ালেট') {
     exit;
 }
 
+function ord_status($o) {
+    $st = $o['status'] ?? 'pending';
+    $map = ['completed' => ['✅', 'সম্পন্ন হয়েছে'], 'rejected' => ['❌', 'বাতিল (পেমেন্ট যাচাই হয়নি)'],
+            'processing' => ['🔄', 'প্রসেসিং চলছে'], 'cancelled' => ['🚫', 'বাতিল করা হয়েছে'], 'refunded' => ['💸', 'রিফান্ড করা হয়েছে']];
+    if (isset($map[$st])) return $map[$st];
+    if (($o['method'] ?? '') == 'manual') return ['⏳', 'পেমেন্ট যাচাই চলছে'];
+    return ['⏳', 'পেন্ডিং অবস্থায় আছে'];
+}
+function ord_via($o) {
+    $m = $o['method'] ?? '';
+    if ($m == 'manual') return 'সেন্ড মানি' . (!empty($o['pay_via']) ? ' (' . $o['pay_via'] . ')' : '');
+    if ($m == 'coins') return 'কয়েন';
+    if ($m == 'nagorikpay') return 'অটো পেমেন্ট';
+    return strtoupper((string)$m);
+}
+function ord_date($d) { $t = strtotime((string)$d); return $t ? date('d M Y, h:i A', $t) : '—'; }
+
 if ($text == '📦 আমার অর্ডারসমূহ') {
-    $orders = array_slice(array_reverse(db_where('orders', function($o) use ($chat_id) { return (string)$o['user_id'] === (string)$chat_id; })), 0, 5);
-    
-    if(!$orders) {
-        $msg = "📦 <b>আপনার কোনো পূর্ববর্তী অর্ডার পাওয়া যায়নি।</b>";
-    } else {
-        $msg = "📦 <b>আপনার সর্বশেষ ৫টি অর্ডারের তালিকা:</b>\n\n";
-        foreach($orders as $o) {
-            $o_prod = db_find('products', 'id', $o['product_id']);
-            $p_name = $o_prod ? $o_prod['name'] : 'Unknown Product';
-            if ($o['status'] == 'completed') $status = '✅ সম্পন্ন হয়েছে';
-            elseif ($o['status'] == 'rejected') $status = '❌ বাতিল (পেমেন্ট যাচাই হয়নি)';
-            elseif (($o['method'] ?? '') == 'manual') $status = '⏳ পেমেন্ট যাচাই চলছে';
-            else $status = '⏳ পেন্ডিং অবস্থায় আছে';
-            $via = ($o['method'] ?? '') == 'manual' ? 'সেন্ড মানি' . (!empty($o['pay_via']) ? ' (' . $o['pay_via'] . ')' : '') : strtoupper($o['method']);
-            $msg .= "🔹 <b>{$p_name}</b>\nপেমেন্ট মেথড: $via | স্ট্যাটাস: $status\n\n";
-        }
+    $orders = array_reverse(db_where('orders', function($o) use ($chat_id) { return (string)$o['user_id'] === (string)$chat_id; }));
+    if (!$orders) {
+        tg('sendMessage', ['chat_id' => $chat_id, 'text' => "📦 <b>আপনার কোনো পূর্ববর্তী অর্ডার পাওয়া যায়নি।</b>", 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
+        exit;
     }
-    tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
+    $total = count($orders);
+    $chunks = array_chunk($orders, 40);
+    foreach ($chunks as $ci => $chunk) {
+        $kb = [];
+        foreach ($chunk as $o) {
+            $o_prod = db_find('products', 'id', $o['product_id']);
+            $nm = $o_prod ? $o_prod['name'] : 'Unknown Product';
+            list($ic, $lb) = ord_status($o);
+            $t = strtotime((string)($o['created_at'] ?? ''));
+            $kb[] = [['text' => $ic . ' ' . mb_substr($nm, 0, 28) . ($t ? ' • ' . date('d M', $t) : ''), 'callback_data' => 'ord_' . $o['id']]];
+        }
+        $head = $ci == 0 ? "📦 <b>আপনার সকল অর্ডার (মোট {$total}টি)</b>\n\nবিস্তারিত দেখতে যেকোনো অর্ডারে ট্যাপ করুন 👇" : "📦 <b>অর্ডার তালিকা (পৃষ্ঠা " . ($ci + 1) . ")</b>";
+        tg('sendMessage', ['chat_id' => $chat_id, 'text' => $head, 'parse_mode' => 'HTML', 'reply_markup' => ['inline_keyboard' => $kb]]);
+    }
     exit;
 }
 
@@ -321,13 +339,50 @@ if ($callback) {
 
     // অ্যাডমিন টেলিগ্রাম থেকেই অ্যাপ্রুভ/রিজেক্ট (admin_chat_id সেটিংয়ের চ্যাট থেকেই শুধু)
     elseif (strpos($callback, 'aok_') === 0 || strpos($callback, 'ano_') === 0) {
-        $aid = trim(get_setting('admin_chat_id'));
-        if ($aid === '' || (string)$chat_id !== $aid) exit;
+        if (!gw_is_admin($chat_id)) exit;
         $t = substr($callback, 4);
         $approve = strpos($callback, 'aok_') === 0;
         $done = $approve ? gw_manual_approve($t) : gw_manual_reject($t);
         $label = $done ? ($approve ? '✅ অ্যাপ্রুভ করা হয়েছে — ফাইল পাঠানো হয়েছে' : '❌ রিজেক্ট করা হয়েছে') : '⚠️ অর্ডারটি আগেই প্রসেস করা হয়েছে';
         tg('editMessageReplyMarkup', ['chat_id' => $chat_id, 'message_id' => $message_id, 'reply_markup' => ['inline_keyboard' => [[['text' => $label, 'callback_data' => 'noop']]]]]);
+    }
+
+    // =======================================
+    // 📦 অর্ডারের বিস্তারিত ও ফাইল ডাউনলোড
+    // =======================================
+    elseif (strpos($callback, 'ord_') === 0 || strpos($callback, 'ordf_') === 0) {
+        $is_file = strpos($callback, 'ordf_') === 0;
+        $oid = substr($callback, $is_file ? 5 : 4);
+        $o = db_find('orders', 'id', $oid);
+        if (!$o || (string)$o['user_id'] !== (string)$chat_id) exit;
+        $pr = db_find('products', 'id', $o['product_id']);
+        if ($is_file) {
+            if (($o['status'] ?? '') === 'completed' && $pr && !empty($pr['file_path'])) {
+                tg('sendDocument', ['chat_id' => $chat_id, 'document' => rtrim(get_setting('bot_url'), '/') . '/' . $pr['file_path'], 'caption' => '📥 ' . $pr['name']]);
+            } else {
+                tg('sendMessage', ['chat_id' => $chat_id, 'text' => '⚠️ এই অর্ডারের ফাইল এখন পাওয়া যাচ্ছে না।']);
+            }
+            exit;
+        }
+        list($ic, $lb) = ord_status($o);
+        $msg = "🧾 <b>অর্ডারের বিস্তারিত</b>\n\n🛍 <b>প্রোডাক্ট:</b> " . htmlspecialchars($pr['name'] ?? 'Unknown Product') .
+               "\n🆔 <b>অর্ডার নং:</b> #{$o['id']}\n📌 <b>স্ট্যাটাস:</b> $ic $lb" .
+               "\n💰 <b>মূল্য:</b> " . (($o['method'] ?? '') == 'coins' ? $o['amount'] . ' Coins' : '৳' . $o['amount']) .
+               "\n💳 <b>পেমেন্ট মেথড:</b> " . htmlspecialchars(ord_via($o)) .
+               "\n📅 <b>কেনার তারিখ:</b> " . ord_date($o['created_at'] ?? '');
+        if (!empty($o['paid_at'])) $msg .= "\n✅ <b>পেমেন্ট সম্পন্ন:</b> " . ord_date($o['paid_at']);
+        if (($o['method'] ?? '') == 'manual') {
+            if (!empty($o['sender_number'])) $msg .= "\n📱 <b>আপনার নাম্বার:</b> " . htmlspecialchars($o['sender_number']);
+            if (!empty($o['sender_trx'])) $msg .= "\n🔢 <b>TrxID:</b> <code>" . htmlspecialchars($o['sender_trx']) . "</code>";
+        }
+        $msg .= "\n🔖 <b>ট্রানজেকশন আইডি:</b> <code>" . htmlspecialchars($o['trx_id']) . "</code>";
+        if (!empty($o['note'])) $msg .= "\n📝 <b>নোট:</b> " . htmlspecialchars($o['note']);
+        $kb = [];
+        if (($o['status'] ?? '') === 'completed' && $pr && !empty($pr['file_path'])) $kb[] = [['text' => '📥 ফাইল ডাউনলোড করুন', 'callback_data' => 'ordf_' . $o['id']]];
+        if (($o['status'] ?? 'pending') === 'pending' && ($o['method'] ?? '') != 'manual' && ($o['method'] ?? '') != 'coins') $kb[] = [['text' => '🔄 পেমেন্ট যাচাই করুন', 'callback_data' => 'verify_' . $o['trx_id']]];
+        $req = ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML'];
+        if ($kb) $req['reply_markup'] = ['inline_keyboard' => $kb];
+        tg('sendMessage', $req);
     }
 
     // =======================================
@@ -393,7 +448,7 @@ if ($callback) {
 }
 
 // ==========================================
-// 5. AI CHAT INTEGRATION (OpenRouter)
+// 5. AI CHAT INTEGRATION (Google AI Studio / Gemini)
 // ==========================================
 if ($text && strpos($text, '/') !== 0 && !in_array($text, $menu_commands) && get_setting('ai_enabled') == '1') {
     // Typing Action for Wobble effect
@@ -404,8 +459,10 @@ if ($text && strpos($text, '/') !== 0 && !in_array($text, $menu_commands) && get
         $db_products .= "ID: {$p['id']} | Product: {$p['name']} | Price: ৳{$p['price']}\n";
     }
     
-    $api_key = get_setting('openrouter_key');
-    $model = get_setting('ai_model');
+    $api_key = trim(get_setting('gemini_key'));
+    $model = trim(get_setting('ai_model'));
+    if ($model === '' || strpos($model, '/') !== false) $model = 'gemini-2.5-flash';
+    $model = preg_replace('#^models/#', '', $model);
     
     $enhanced_prompt = "You are Yesmin (ইয়াসমিন), a real human girl working as a professional customer support representative for @$bot_username. 
 STRICT RULES:
@@ -419,23 +476,34 @@ $db_products
 
 7. CRITICAL ACTION: If the user agrees to buy a specific product, or explicitly asks to buy a product from the list, you MUST include this exact tag anywhere in your reply: [BUY_ID_X] (replace X with the exact ID number from the product list). Example: 'ji bhaiya, ami link dicchi, ekhnei order korte parben [BUY_ID_5]'";
     
+    $extra = trim(get_setting('ai_prompt'));
+    if ($extra !== '') $enhanced_prompt .= "\n\nEXTRA INSTRUCTIONS:\n" . $extra;
+
     $req = [
-        'model' => $model,
-        'messages' => [
-            ['role' => 'system', 'content' => $enhanced_prompt],
-            ['role' => 'user', 'content' => $text]
-        ]
+        'systemInstruction' => ['parts' => [['text' => $enhanced_prompt]]],
+        'contents' => [['role' => 'user', 'parts' => [['text' => $text]]]],
+        'generationConfig' => ['temperature' => 0.8, 'maxOutputTokens' => 1024]
     ];
     
-    $ch = curl_init("https://openrouter.ai/api/v1/chat/completions");
+    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/" . rawurlencode($model) . ":generateContent");
     curl_setopt($ch, CURLOPT_POST, 1);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($req));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer $api_key", "Content-Type: application/json"]);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($req, JSON_UNESCAPED_UNICODE));
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-goog-api-key: $api_key", "Content-Type: application/json"]);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-    $res = json_decode(curl_exec($ch), true);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+    $raw = curl_exec($ch);
+    $cerr = curl_error($ch);
+    curl_close($ch);
+    $res = json_decode((string)$raw, true);
     
-    $reply = $res['choices'][0]['message']['content'] ?? "bhaiya ektu pore sms den, net ektu prb korche amr ekhne";
+    $reply = '';
+    foreach (($res['candidates'][0]['content']['parts'] ?? []) as $part) $reply .= $part['text'] ?? '';
+    $reply = trim($reply);
+    if ($reply === '') {
+        @file_put_contents(__DIR__ . '/data/bot_error.log', '[' . date('Y-m-d H:i:s') . '] gemini failed: ' . ($cerr ?: ($res['error']['message'] ?? 'empty reply')) . "\n", FILE_APPEND | LOCK_EX);
+        $reply = "bhaiya ektu pore sms den, net ektu prb korche amr ekhne";
+    }
     $reply = str_replace(['**', '*'], '', $reply);
     
     // Command parser for auto product buy option
