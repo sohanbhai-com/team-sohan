@@ -249,7 +249,7 @@ if ($text == '🎁 রেফারেল ও বোনাস') {
 }
 
 if ($text == '🎧 সাপোর্ট চ্যাট') {
-    $msg = "🎧 <b>সাপোর্ট সেন্টার</b>\n\nযেকোনো বিষয়ে সহায়তা পেতে সরাসরি এখানে আপনার মেসেজটি টাইপ করুন। আমি ইয়াসমিন, আপনার সেবায় নিয়োজিত আছি।";
+    $msg = "🎧 <b>সাপোর্ট সেন্টার</b>\n\nযেকোনো বিষয়ে সহায়তা পেতে সরাসরি এখানে আপনার মেসেজটি টাইপ করুন। আমি SOHAN, আপনার সেবায় নিয়োজিত আছি।";
     tg('sendMessage', ['chat_id' => $chat_id, 'text' => $msg, 'parse_mode' => 'HTML', 'reply_markup' => $reply_keyboard]);
     exit;
 }
@@ -448,7 +448,7 @@ if ($callback) {
 }
 
 // ==========================================
-// 5. AI CHAT INTEGRATION (Google AI Studio / Gemini)
+// 5. AI CHAT INTEGRATION (OpenRouter)
 // ==========================================
 if ($text && strpos($text, '/') !== 0 && !in_array($text, $menu_commands) && get_setting('ai_enabled') == '1') {
     // Typing Action for Wobble effect
@@ -459,12 +459,11 @@ if ($text && strpos($text, '/') !== 0 && !in_array($text, $menu_commands) && get
         $db_products .= "ID: {$p['id']} | Product: {$p['name']} | Price: ৳{$p['price']}\n";
     }
     
-    $api_key = trim(get_setting('gemini_key'));
+    $api_key = trim(get_setting('openrouter_key'));
     $model = trim(get_setting('ai_model'));
-    if ($model === '' || strpos($model, '/') !== false) $model = 'gemini-2.5-flash';
-    $model = preg_replace('#^models/#', '', $model);
+    if ($model === '' || stripos($model, 'gemini-') === 0) $model = 'openai/gpt-4o-mini';
     
-    $enhanced_prompt = "You are Yesmin (ইয়াসমিন), a real human girl working as a professional customer support representative for @$bot_username. 
+    $enhanced_prompt = "You are SOHAN, a real human working as a professional customer support representative for @$bot_username. 
 STRICT RULES:
 1. YOU ARE NOT AN AI. You are a real human girl. Never mention AI, virtual assistant, bot, or language model.
 2. Chat exactly like a polite Bengali customer support girl typing on Telegram. Use natural Bengali or Banglish. Be professional, helpful, and sweet, but NOT flirty. Address the user respectfully using 'bhaiya' or 'apni'.
@@ -480,15 +479,17 @@ $db_products
     if ($extra !== '') $enhanced_prompt .= "\n\nEXTRA INSTRUCTIONS:\n" . $extra;
 
     $req = [
-        'systemInstruction' => ['parts' => [['text' => $enhanced_prompt]]],
-        'contents' => [['role' => 'user', 'parts' => [['text' => $text]]]],
-        'generationConfig' => ['temperature' => 0.8, 'maxOutputTokens' => 1024]
+        'model' => $model,
+        'messages' => [
+            ['role' => 'system', 'content' => $enhanced_prompt],
+            ['role' => 'user', 'content' => $text]
+        ]
     ];
     
-    $ch = curl_init("https://generativelanguage.googleapis.com/v1beta/models/" . rawurlencode($model) . ":generateContent");
+    $ch = curl_init("https://openrouter.ai/api/v1/chat/completions");
     curl_setopt($ch, CURLOPT_POST, 1);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($req, JSON_UNESCAPED_UNICODE));
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ["x-goog-api-key: $api_key", "Content-Type: application/json"]);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer $api_key", "Content-Type: application/json"]);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
     curl_setopt($ch, CURLOPT_TIMEOUT, 30);
@@ -497,11 +498,9 @@ $db_products
     curl_close($ch);
     $res = json_decode((string)$raw, true);
     
-    $reply = '';
-    foreach (($res['candidates'][0]['content']['parts'] ?? []) as $part) $reply .= $part['text'] ?? '';
-    $reply = trim($reply);
+    $reply = trim((string)($res['choices'][0]['message']['content'] ?? ''));
     if ($reply === '') {
-        @file_put_contents(__DIR__ . '/data/bot_error.log', '[' . date('Y-m-d H:i:s') . '] gemini failed: ' . ($cerr ?: ($res['error']['message'] ?? 'empty reply')) . "\n", FILE_APPEND | LOCK_EX);
+        @file_put_contents(__DIR__ . '/data/bot_error.log', '[' . date('Y-m-d H:i:s') . '] openrouter failed: ' . ($cerr ?: ($res['error']['message'] ?? 'empty reply')) . "\n", FILE_APPEND | LOCK_EX);
         $reply = "bhaiya ektu pore sms den, net ektu prb korche amr ekhne";
     }
     $reply = str_replace(['**', '*'], '', $reply);

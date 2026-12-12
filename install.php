@@ -50,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             'bot_token' => $bot_token, 'bot_url' => $bot_url,
             'bot_username' => 'YOUR_BOT_USERNAME',
             'nagorik_url' => 'https://pay.shohojworldpay.com', 'nagorik_key' => '', 'brand_name' => '', 'admin_chat_id' => '',
-            'gemini_key' => '', 'ai_model' => 'gemini-2.5-flash',
+            'openrouter_key' => '', 'ai_model' => 'openai/gpt-4o-mini',
             'ai_prompt' => "You are a professional human support agent for our digital store. Never mention AI. Always respond naturally like a real human. Guide users to products politely.",
             'ai_enabled' => '1', 'ref_reward' => '50'
         ];

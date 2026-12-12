@@ -796,14 +796,14 @@ $page = $_GET['p'] ?? 'dash';
                                 </select>
                             </div>
                             <div class="col-12 col-md-8">
-                                <label class="form-label text-muted small fw-bold">Google AI Studio (Gemini) API Key</label>
-                                <input type="password" name="settings[gemini_key]" class="form-control bg-light border" placeholder="AIza..." value="<?= htmlspecialchars(get_set('gemini_key')) ?>">
+                                <label class="form-label text-muted small fw-bold">OpenRouter API Key</label>
+                                <input type="password" name="settings[openrouter_key]" class="form-control bg-light border" placeholder="sk-or-v1-..." value="<?= htmlspecialchars(get_set('openrouter_key')) ?>">
                             </div>
                             <div class="col-12">
-                                <label class="form-label text-muted small fw-bold">Gemini Model</label>
-                                <?php $cm = get_set('ai_model'); if ($cm === '' || strpos($cm, '/') !== false) $cm = 'gemini-2.5-flash'; ?>
-                                <input type="text" name="settings[ai_model]" class="form-control bg-light border" placeholder="gemini-2.5-flash" value="<?= htmlspecialchars($cm) ?>">
-                                <div class="form-text">API Key পাবেন aistudio.google.com/apikey থেকে। মডেলের নাম AI Studio-তে যেমন আছে তেমন দিন (যেমন gemini-2.5-flash)।</div>
+                                <label class="form-label text-muted small fw-bold">AI Model</label>
+                                <?php $cm = get_set('ai_model'); if ($cm === '' || stripos($cm, 'gemini-') === 0) $cm = 'openai/gpt-4o-mini'; ?>
+                                <input type="text" name="settings[ai_model]" class="form-control bg-light border" placeholder="openai/gpt-4o-mini" value="<?= htmlspecialchars($cm) ?>">
+                                <div class="form-text">Key পাবেন openrouter.ai/keys থেকে। মডেলের নাম openrouter.ai/models থেকে কপি করুন (যেমন openai/gpt-4o-mini)।</div>
                             </div>
                         </div>
                         <div class="mt-3">
