@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: telegram-bot-php
+    runtime: docker
+    plan: starter
+    healthCheckPath: /
+    disk:
+      name: telegram-bot-data
+      mountPath: /var/data
+      sizeGB: 1
