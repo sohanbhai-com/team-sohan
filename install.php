@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         require_once __DIR__ . '/store.php';
         db_init();
         if (!is_dir(DATA_DIR) || !is_writable(DATA_DIR)) {
-            throw new Exception("data/ ফোল্ডার তৈরি বা লেখা যাচ্ছে না। ফোল্ডারের পারমিশন (755 বা 775) চেক করুন।");
+            throw new Exception("data/ ফোল্ডার তৈরি বা লেখা যাচ্ছে না। [path=" . DATA_DIR . " | real=" . (realpath(DATA_DIR) ?: "NONE") . " | user=" . get_current_user() . " | perms=" . (file_exists(DATA_DIR) ? substr(sprintf("%o", fileperms(DATA_DIR)), -4) : "missing") . "]");
         }
 
         // Admin
